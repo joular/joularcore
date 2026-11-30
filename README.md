@@ -19,15 +19,28 @@ Detailed documentation (including user and reference guides) is available at: [h
 | CPU | Intel, AMD | Windows | RAPL through the [Energy Meter Interface](https://learn.microsoft.com/en-us/windows-hardware/drivers/powermeter/energy-meter-interface) (nothing to install), or the RAPL MSR through [PawnIO](https://pawnio.eu) or [Hubblo's RAPL driver](https://github.com/hubblo-org/windows-rapl-driver) | Energy (joules) |
 | CPU | Apple Silicon, Intel Macs | macOS | powermetrics (installed with macOS) | Power (watts) |
 | CPU | Intel, AMD | FreeBSD | RAPL through the MSR registers, read with the [cpuctl(4)](https://man.freebsd.org/cgi/man.cgi?query=cpuctl&sektion=4) driver | Energy (joules) |
+| CPU | Nvidia Jetson (JetPack 5 and later) | Linux | INA3221 power monitors through hwmon sysfs | Power (watts) |
 | CPU | Raspberry Pi | Linux | Regression power models | Power (watts) |
 | GPU | Nvidia cards | Linux, Windows, FreeBSD | NVML (installed with the Nvidia driver) | Power (watts) |
 | GPU | AMD cards | Linux | amdgpu hwmon sysfs | Power (watts) |
 | GPU | AMD cards | Windows | ADLX (installed with the AMD driver) | Power (watts) |
 | GPU | Apple Silicon | macOS | powermetrics (installed with macOS) | Power (watts) |
+| GPU | Nvidia Jetson with its own GPU rail (AGX Xavier, AGX Orin, Thor) | Linux | INA3221 power monitors through hwmon sysfs | Power (watts) |
 
 For Raspberry Pi, we support these models: 5B, 400, 4B, 3B+, 3B, 2B, 1B+, 1B, Zero W, and Asus Tinker Board. On a 32-bit system there is no model for the 5B and the 400.
 On macOS, Apple Silicon Macs give their CPU and the GPU built in the same chip, both read from powermetrics, one reading each.
 Intel Macs give the CPU only. FreeBSD reads the RAPL counter of Intel and AMD processors.
+
+For Nvidia Jetson, we read the rail feeding the CPU, and the GPU rail when the module has one specifically:
+
+| Module | CPU | GPU |
+|---|---|---|
+| AGX Xavier | `CPU` | `GPU` |
+| Xavier NX, Orin NX, Orin Nano | `VDD_CPU_GPU_CV`: CPU, GPU and CV (DLA, PVA) share this rail | not available |
+| AGX Orin | `VDD_CPU_CV`: CPU and CV | `VDD_GPU_SOC`: GPU and SoC |
+| AGX Thor, T5000, T4000 | `VDD_CPU_SOC_MSS`: CPU, SoC and memory subsystem | `VDD_GPU` |
+
+The rails come from NVIDIA's documentation. They are tested on an AGX Xavier with JetPack 5.1.2, where the readings match `tegrastats`. The Orin and Thor modules are not tested on hardware yet. JetPack 4 (Jetson Nano, TX1, TX2) is not supported.
 
 ## Required privileges
 
@@ -40,7 +53,8 @@ Joular Core is a library, so the privileges below are needed for the *program us
   - [Hubblo's RAPL driver](https://github.com/hubblo-org/windows-rapl-driver) still works and is used when PawnIO is not there. It does not require elevated access, but its development has paused and not actively maintained by their authors. The easiest way to install a signed version is through the [Scaphandre installer](https://github.com/hubblo-org/scaphandre/releases/download/v1.0.0/scaphandre_v1.0.0_installer.exe).
 - **macOS CPU and GPU (powermetrics)**: `powermetrics` only runs as the superuser, so run your program with `sudo`. Without it, both sources are simply reported as not available.
 - **FreeBSD CPU (RAPL)**: the registers are read through the `cpuctl(4)` driver, which is a module not in the GENERIC kernel: load it with `kldload cpuctl` (or `cpuctl_load="YES"` in `/boot/loader.conf`), and run your program as root, or as a member of the `kmem` group (which `/dev/cpuctl0` is part of).
-- Raspberry Pi models, and GPU readings on Linux, Windows and FreeBSD, need no special privileges.
+- **Nvidia Jetson**: JetPack 6 and later let any user read the power monitors. JetPack 5 lets only root read them, so run your program with `sudo` there.
+- Raspberry Pi models, and Nvidia and AMD graphic cards on Linux, Windows and FreeBSD, need no special privileges.
 
 ### Choosing how the Windows RAPL counter is read
 
@@ -186,7 +200,7 @@ Java (through FFM or JNA), Rust (through `libloading` or FFI declarations), and 
 ## How to read the measurements
 
 - Some hardware reports **energy**: the joules consumed since the previous reading (mainly for RAPL on Linux, Windows and FreeBSD).
-- Others report **power**: the watts being drawn when read (Raspberry Pi models, GPUs).
+- Others report **power**: the watts being drawn when read (Raspberry Pi models, Nvidia Jetson, GPUs).
 - A source that is not present, not supported, or not accessible is reported as **not available**, which will not prevent other sources from working (i.e., CPU not available but GPU is available, the library will continue working as this is not an error).
 - A source that was available but stops answering reports a value of **zero**.
 - On macOS, the value is the **average power since the previous reading**: we ask powermetrics for a sample at each reading. Opening the sources waits for its first sample. If powermetrics stops answering, its sources read zero, and it is started again around ten seconds later.
@@ -199,13 +213,14 @@ Java (through FFM or JNA), Rust (through `libloading` or FFI declarations), and 
 | RAPL on Linux | Every package domain of powercap (one per socket), added together |
 | RAPL on Windows | The package domain of every socket, added together |
 | RAPL on FreeBSD | The package domain of every socket, added together, read through one `/dev/cpuctl` device per socket |
+| Nvidia Jetson | The power of one rail when it is read (voltage times current), not an average since the previous reading. The INA3221 averages over a window the system sets: 512 samples, about half a second, on an AGX Xavier with JetPack 5, and a single conversion of about a millisecond where no averaging is set. The rails are measured before their voltage regulators (12 V on the CPU rail of an AGX Xavier), so the regulators' losses are included. The only accuracy NVIDIA states (for JetPack 4 modules) is 5% above 200 mW, and up to 15% below. Where the CPU shares its rail with the GPU, a program opening the GPU alone gets nothing |
 | Raspberry Pi | A model-based estimate: a regression on CPU load, evaluated over the interval between two readings. It is not a reading of the board's actual draw |
 | Nvidia (NVML) | What every card reports for its whole board, added together. Depending on the architecture and driver, this is an average over about a second rather than an instant value. |
 | AMD on Linux (hwmon) | Whole board power of every card, added together, not the graphics processor alone. On an APU that includes the CPU cores, so work done on the CPU raises what this library calls the GPU, and adding CPU and GPU together counts some of it twice. |
 | AMD on Windows (ADLX) | Every card, added together: whole board power where a card offers it, and the graphics processor alone where it does not. Which of the two is chosen when the card is opened and does not change while the program runs, so a series of measurements always means one thing |
 | macOS | Apple Silicon: the CPU and the GPU parts of the same chip, from the same sample, as powermetrics estimates them. Intel Macs: the whole chip (cores, integrated GPU and system agent), like the RAPL package on Linux and Windows |
 
-A machine carrying Nvidia and AMD cards reads both, added together.
+A machine carrying Nvidia and AMD cards reads both, added together. On a Jetson, NVML gives no power, so the GPU rail is read instead. A GPU that NVML does read is never added to a rail, so it is not counted twice.
 
 RAPL counters wrap when they fill, and the library corrects that. The correction only works if less energy was used between two readings than the counter holds. How long the counter takes to fill depends on the energy unit of the processor.
 The Energy Meter Interface (EMI) on Windows corrects for the wrap by itself, so Joular Core doesn't need to do the correction.
@@ -215,7 +230,7 @@ A reading that would mean more than 1000 W for a package is a counter reset (aft
 
 Each hardware component is one package with three functions: `Open` (detect and open, returning `False` when the hardware is not there or cannot be read), `Get_Power` or `Get_Energy` (one reading, in watts or joules), and `Close`.
 
-The code shared by every OS is in [src](src), and the code of each OS is in its own folder, picked by [joularcore.gpr](joularcore.gpr) from `PJ_OS`: [src/linux](src/linux), [src/windows](src/windows), [src/macos](src/macos) and [src/freebsd](src/freebsd), with [src/posix](src/posix) holding what Linux, macOS and FreeBSD do the same way (loading a shared library). Each OS folder has its own body of the two monitors, `CPU_Monitor` and `GPU_Monitor` (for example [src/linux/joular_core-cpu_monitor.adb](src/linux/joular_core-cpu_monitor.adb)), which lists the packages that can read that hardware on that OS: the CPU monitor tries them in order and keeps the first one that answers, the GPU monitor opens every one that answers and adds them up. To support new hardware, write such a package in the folder of the OS it runs on (or in `src` if it is portable, like [NVML](src/joular_core-gpu_nvidia_nvml.adb)), and add it to the monitor of that OS. To support a new OS, add its folder with its two monitors, and add it to `PJ_OS` in the project file.
+The code shared by every OS is in [src](src), and the code of each OS is in its own folder, picked by [joularcore.gpr](joularcore.gpr) from `PJ_OS`: [src/linux](src/linux), [src/windows](src/windows), [src/macos](src/macos) and [src/freebsd](src/freebsd), with [src/posix](src/posix) holding what Linux, macOS and FreeBSD do the same way (loading a shared library). Each OS folder has its own body of the two monitors, `CPU_Monitor` and `GPU_Monitor` (for example [src/linux/joular_core-cpu_monitor.adb](src/linux/joular_core-cpu_monitor.adb)), which lists the packages that can read that hardware on that OS: the CPU monitor tries them in order and keeps the first one that answers, the GPU monitor opens every one that answers and adds them up (on Linux, the GPU rail of a Jetson only when NVML found no card that reports power). To support new hardware, write such a package in the folder of the OS it runs on (or in `src` if it is portable, like [NVML](src/joular_core-gpu_nvidia_nvml.adb)), and add it to the monitor of that OS. To support a new OS, add its folder with its two monitors, and add it to `PJ_OS` in the project file.
 
 Windows RAPL splits this further, as the same counter is reached in several ways. [RAPL_Windows](src/windows/joular_core-rapl_windows.adb) tries each way in order and keeps the first that answers: [RAPL_EMI_Windows](src/windows/joular_core-rapl_emi_windows.adb), which read RAPL from EMI interface, then [RAPL_MSR_Windows](src/windows/joular_core-rapl_msr_windows.adb), which reads the MSR registers with a driver. That second one keeps the vendor detection and the counter abstract, and hands the reading of a single register to one of two interchangeable packages, [MSR_PawnIO](src/windows/joular_core-msr_pawnio.adb) and [MSR_Hubblo](src/windows/joular_core-msr_hubblo.adb). All of them share the small set of Win32 bindings in [Win32](src/windows/joular_core-win32.ads). Supporting another driver means writing another such package with `Open`, `Read` and `Close`, adding it to `Driver_Kind` in `RAPL_MSR_Windows`, and to the list tried in `RAPL_Windows.Open`. On FreeBSD the same registers are read through the `cpuctl` device, in [RAPL_CPUCTL](src/freebsd/joular_core-rapl_cpuctl.adb). Both ask the processor its vendor and its sockets with [Processor](src/msr/joular_core-processor.adb), and share what the registers hold in [RAPL_MSR](src/msr/joular_core-rapl_msr.adb): [src/msr](src/msr) is compiled only for the OSes that read the registers themselves.
 

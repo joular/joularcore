@@ -9,13 +9,15 @@
 --  Author : Adel Noureddine
 --
 
+with Joular_Core.Jetson;
 with Joular_Core.RAPL_Powercap;
 with Joular_Core.RPI;
 
--- Linux: RAPL through powercap (Intel and AMD), otherwise the power models of Raspberry Pi and other boards
+-- Linux: RAPL through powercap (Intel and AMD), the rails of Nvidia Jetson modules, otherwise the power models of Raspberry Pi and other boards
 package body Joular_Core.CPU_Monitor is
 
-    type Driver_Kind is (None, RAPL, Board_Model);
+    -- Not "Jetson", which would hide the package of that name
+    type Driver_Kind is (None, RAPL, Jetson_Rails, Board_Model);
 
     Driver : Driver_Kind := None;
 
@@ -26,6 +28,9 @@ package body Joular_Core.CPU_Monitor is
         -- RAPL first, the common case
         if RAPL_Powercap.Open then
             Driver := RAPL;
+        -- A measured rail before a model
+        elsif Jetson.Open (CPU) then
+            Driver := Jetson_Rails;
         elsif RPI.Open then
             Driver := Board_Model;
 
@@ -44,6 +49,10 @@ package body Joular_Core.CPU_Monitor is
             when RAPL =>
                 return (Available => True, Value => RAPL_Powercap.Get_Energy, Unit => Energy);
 
+            -- The rail gives its power when read, it has no energy counter
+            when Jetson_Rails =>
+                return (Available => True, Value => Jetson.Get_Power (CPU), Unit => Power);
+
             -- Board models give the average power since the last reading, not energy
             when Board_Model =>
                 return (Available => True, Value => RPI.Get_Power, Unit => Power);
@@ -59,6 +68,7 @@ package body Joular_Core.CPU_Monitor is
     begin
         case Driver is
             when RAPL => RAPL_Powercap.Close;
+            when Jetson_Rails => Jetson.Close (CPU);
             when Board_Model => RPI.Close;
             when None => null;
         end case;
