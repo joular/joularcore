@@ -67,6 +67,13 @@ library project Joularcore is
 
     Defines := Defines & ("-gnateDPJ_X86=" & PJ_X86);
 
+    -- Switch to add or not the PawnIO and Hubblo drivers (Windows version will try them, or not, after the Energy Meter Interface)
+    -- The Microsoft Store takes no driver nor admin rights: build for it with -XJOULARCORE_WINDOWS_DRIVERS=False
+    type Drivers_Kind is ("True", "False");
+    Windows_Drivers : Drivers_Kind := external ("JOULARCORE_WINDOWS_DRIVERS", "True");
+
+    Defines := Defines & ("-gnateDPJ_DRIVERS=" & Windows_Drivers);
+
     -- static : libjoularcore.a, linked into the client
     -- relocatable : libjoularcore.so / .dll / .dylib, with the C interface
     -- static-pic : archive built position independent, for someone else's shared library

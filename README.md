@@ -69,6 +69,8 @@ set JOULARCORE_WINDOWS_RAPL=hubblo
 
 Any other value, including not setting it at all, tries the Energy Meter Interface first, then PawnIO, then Hubblo.
 
+Building with `-XJOULARCORE_WINDOWS_DRIVERS=False` leaves the PawnIO and Hubblo code out of a program linked with the static library, so only the Energy Meter Interface is used: this is the build for the Microsoft Store, which takes no driver nor admin rights. `JOULARCORE_WINDOWS_RAPL` set to `pawnio` or `hubblo` then finds nothing.
+
 ## Building
 
 With [Alire](https://alire.ada.dev):

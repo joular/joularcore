@@ -14,7 +14,9 @@ with Ada.Environment_Variables;
 
 with Joular_Core.Energy_Counters;
 with Joular_Core.RAPL_EMI_Windows;
+#if PJ_DRIVERS then
 with Joular_Core.RAPL_MSR_Windows; use Joular_Core.RAPL_MSR_Windows;
+#end if;
 
 package body Joular_Core.RAPL_Windows is
 
@@ -23,7 +25,11 @@ package body Joular_Core.RAPL_Windows is
 
     type Choice_Kind is (Any, Only_EMI, Only_PawnIO, Only_Hubblo);
 
+#if PJ_DRIVERS then
     type Reader_Kind is (None, EMI, MSR);
+#else
+    type Reader_Kind is (None, EMI);
+#end if;
 
     Reader : Reader_Kind := None;
 
@@ -65,12 +71,15 @@ package body Joular_Core.RAPL_Windows is
             return True;
         end if;
 
+        -- Left out of the Microsoft Store build (JOULARCORE_WINDOWS_DRIVERS=False)
+#if PJ_DRIVERS then
         if (Wanted in Any | Only_PawnIO and then RAPL_MSR_Windows.Open (PawnIO))
            or else (Wanted in Any | Only_Hubblo and then RAPL_MSR_Windows.Open (Hubblo))
         then
             Reader := MSR;
             return True;
         end if;
+#end if;
 
         Close;
         return False;
@@ -86,7 +95,9 @@ package body Joular_Core.RAPL_Windows is
     begin
         case Reader is
             when EMI => return Energy_Counters.Joules_Since_Last (Counter, RAPL_EMI_Windows.Read_Counter);
+#if PJ_DRIVERS then
             when MSR => return RAPL_MSR_Windows.Get_Energy;
+#end if;
             when None => return 0.0;
         end case;
     end Get_Energy;
@@ -96,7 +107,9 @@ package body Joular_Core.RAPL_Windows is
     procedure Close is
     begin
         RAPL_EMI_Windows.Close;
+#if PJ_DRIVERS then
         RAPL_MSR_Windows.Close;
+#end if;
 
         Reader := None;
         Counter := (others => <>);
